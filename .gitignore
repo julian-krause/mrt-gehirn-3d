@@ -1,0 +1,17 @@
+# Medizinische Rohdaten und alles, was daraus entsteht, bleibt lokal
+daten/
+*.dcm
+DICOMDIR
+*.nii
+*.nii.gz
+*.npy
+*.stl
+*.ply
+*.zip
+volumes.csv
+viewer/brain.json
+viewer/*.b64.txt
+
+.venv/
+__pycache__/
+.DS_Store

@@ -1,0 +1,7 @@
+pydicom>=3.0
+nibabel
+numpy
+scipy
+scikit-image
+trimesh
+fast-simplification

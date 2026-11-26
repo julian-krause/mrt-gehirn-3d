@@ -1,0 +1,333 @@
+<title>Gehirn 3D 1:1</title>
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500&display=swap">
+<style>
+/* Layout: Befundungsraum. Vollflächiger 3D-Leuchtkasten, rechts ein schmales Messpult (am Handy unten). Bewusst nur dunkel. */
+:root {
+  color-scheme: dark;
+  --ground: #0f1418;      /* Leuchtkasten aus */
+  --panel: #161d22;
+  --line: #2a353d;
+  --ink: #e4e8ea;
+  --muted: #8b989f;
+  --signal: #6fc3d6;      /* Messwerte, Fokus */
+  --tissue: #d9cbbb;      /* Kortex */
+  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --f-data: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--f-body); overflow: hidden; }
+.app { height: 100%; display: grid; grid-template-columns: 1fr 300px; }
+.stage { position: relative; min-width: 0; min-height: 0; }
+#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#gl:active { cursor: grabbing; }
+.hud { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); top: 16px; pointer-events: none; display: grid; gap: 4px; }
+.hud h1 { margin: 0; font: 600 22px/1.1 var(--f-display); letter-spacing: .01em; text-wrap: balance; }
+.hud .sub { font: 400 12px/1.4 var(--f-data); color: var(--muted); }
+.scale { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); bottom: 16px; font: 500 11px var(--f-data); color: var(--ink); pointer-events: none; display: grid; gap: 4px; }
+.scale .bar { height: 6px; border: 1px solid var(--ink); border-top: 0; }
+.orient { position: absolute; right: 16px; bottom: 16px; font: 500 11px var(--f-data); color: var(--muted); pointer-events: none; text-align: right; }
+.status[hidden] { display: none; }
+.status { position: absolute; inset: 0; display: grid; place-items: center; font: 400 13px var(--f-data); color: var(--muted); pointer-events: none; }
+
+aside { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding-block: 18px; padding-left: 18px; padding-right: max(18px, env(safe-area-inset-right, 0px)); display: grid; align-content: start; gap: 22px; }
+.sec { display: grid; gap: 8px; }
+.label { font: 500 11px var(--f-data); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.views { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+button { font: 500 12px var(--f-body); color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 7px 6px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button[aria-pressed="true"] { border-color: var(--signal); color: var(--signal); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.layers { display: grid; gap: 2px; }
+.layer { display: grid; grid-template-columns: 14px 1fr auto; align-items: center; gap: 10px; padding: 6px 4px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+.layer:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.layer input { position: absolute; opacity: 0; pointer-events: none; }
+.sw { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); }
+.layer:has(input:not(:checked)) { color: var(--muted); }
+.layer:has(input:not(:checked)) .sw { background: transparent !important; }
+.layer:has(input:focus-visible) { outline: 2px solid var(--signal); }
+.vol { font: 400 11px var(--f-data); color: var(--muted); font-variant-numeric: tabular-nums; }
+.row { display: flex; align-items: center; gap: 10px; }
+.row input[type=range] { flex: 1; min-width: 0; accent-color: var(--signal); }
+.row output { font: 500 12px var(--f-data); color: var(--signal); width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.axes { display: flex; gap: 6px; }
+.axes button { flex: 1; }
+dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 12px; }
+dt { color: var(--muted); }
+dd { margin: 0; font-family: var(--f-data); text-align: right; font-variant-numeric: tabular-nums; }
+.note { font-size: 11.5px; line-height: 1.5; color: var(--muted); margin: 0; }
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: 58% 42%; }
+  aside { border-left: 0; border-top: 1px solid var(--line); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .hud h1 { font-size: 18px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="app">
+  <div class="stage">
+    <canvas id="gl" aria-label="3D-Modell des Gehirns, mit Maus oder Finger drehbar"></canvas>
+    <div class="hud">
+      <h1>Gehirn, Maßstab 1:1</h1>
+      <div class="sub" id="dims">Lade Oberflächen …</div>
+    </div>
+    <div class="scale" aria-hidden="true"><span id="scaleTxt">10 mm</span><div class="bar" id="scaleBar" style="width:40px"></div></div>
+    <div class="orient" id="orient">Ziehen: drehen · Scrollen: zoomen</div>
+    <div class="status" id="status">Lade Oberflächen …</div>
+  </div>
+  <aside>
+    <div class="sec">
+      <div class="label">Ansicht</div>
+      <div class="views" id="views">
+        <button data-v="left">Links</button>
+        <button data-v="right">Rechts</button>
+        <button data-v="top">Oben</button>
+        <button data-v="front">Vorne</button>
+        <button data-v="back">Hinten</button>
+        <button data-v="bottom">Unten</button>
+      </div>
+      <div class="row"><button id="spin" aria-pressed="false" style="flex:1">Langsam drehen</button></div>
+    </div>
+    <div class="sec">
+      <div class="label">Strukturen · Volumen</div>
+      <div class="layers" id="layers"></div>
+    </div>
+    <div class="sec">
+      <div class="label">Schnitt</div>
+      <div class="axes" id="axes">
+        <button data-a="none" aria-pressed="true">Aus</button>
+        <button data-a="sag">Sagittal</button>
+        <button data-a="cor">Koronar</button>
+        <button data-a="ax">Axial</button>
+      </div>
+      <div class="row"><input type="range" id="cut" min="0" max="1000" value="500" disabled aria-label="Position der Schnittebene"><output id="cutOut">–</output></div>
+    </div>
+    <div class="sec">
+      <div class="label">Messwerte</div>
+      <dl id="facts"></dl>
+    </div>
+    <p class="note">Rekonstruiert aus einer MRT: Gehirn mit SynthSeg segmentiert, Oberflächen per Marching Cubes. Alles in echten Millimetern. Kein Befund und kein Diagnosewerkzeug.</p>
+  </aside>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(async function () {
+  const COLORS = {
+    lh: 0xd9cbbb, rh: 0xcdbfb0, lwm: 0xeeeae2, rwm: 0xe6e1d8, cb: 0xc49a8c, bs: 0xb5a28f,
+    vent: 0x5fb3c9, thal: 0x7d9fd6, caud: 0x8fc79a, put: 0xd9a75f, pall: 0x9c87c9,
+    hip: 0xe0d070, amy: 0xd97f6c, acc: 0x6fc3b0
+  };
+  const DEFAULT_ON = { lh: 1, rh: 1, cb: 1, bs: 1 };
+  const status = document.getElementById('status');
+  const canvas = document.getElementById('gl');
+
+  const fail = (where, e) => { status.hidden = false; status.textContent = 'Fehler beim ' + where + ': ' + (e && e.message ? e.message : e); console.error(e); };
+  window.addEventListener('error', e => fail('Ausführen', e.error || e.message));
+  window.addEventListener('unhandledrejection', e => fail('Ausführen', e.reason));
+
+  async function getText(url, onProgress) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(url + ' antwortet mit ' + r.status);
+    const total = +r.headers.get('content-length') || 0;
+    if (!r.body || !r.body.getReader) return r.text();
+    const reader = r.body.getReader(), parts = []; let got = 0;
+    for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length; onProgress(total ? got / total : 0); }
+    const all = new Uint8Array(got); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+    return new TextDecoder().decode(all);
+  }
+
+  let meta; const bufs = {};
+  try {
+    meta = await fetch('brain.json').then(r => { if (!r.ok) throw new Error('brain.json antwortet mit ' + r.status); return r.json(); });
+    const files = meta.files || { brain: 'brain.b64.txt' };
+    const prog = {};
+    const show = () => { const v = Object.values(prog); status.textContent = 'Lade Oberflächen … ' + Math.min(99, Math.round(v.reduce((a, b) => a + b, 0) / Object.keys(files).length * 100)) + ' %'; };
+    await Promise.all(Object.entries(files).map(([k, url]) => { prog[k] = 0;
+      return getText(url, f => { prog[k] = Math.min(1, f); show(); })
+        .then(t => { const s = atob(t.replace(/\s+/g, '')); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); bufs[k] = u.buffer; }); }));
+    status.textContent = 'Baue Modell auf …';
+  } catch (e) { fail('Laden der Modelldaten', e); return; }
+  if (!window.THREE || !THREE.OrbitControls) { fail('Laden', 'Three.js wurde nicht geladen (Netzwerk oder Blocker?)'); return; }
+  await new Promise(r => setTimeout(r, 30));
+  try { build(); } catch (e) { fail('Aufbau der 3D-Ansicht', e); }
+
+  function build() {
+  let queued = false, controls = null;
+  const scaleBar = document.getElementById('scaleBar'), scaleTxt = document.getElementById('scaleTxt');
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.localClippingEnabled = true;
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue('--ground').trim());
+  const camera = new THREE.PerspectiveCamera(30, 1, 1, 5000);
+  scene.add(new THREE.HemisphereLight(0xf2f4f5, 0x30383d, 0.55));
+  const key = new THREE.DirectionalLight(0xffffff, 0.75); camera.add(key); key.position.set(0.6, 0.8, 0.4);
+  const rim = new THREE.DirectionalLight(0x9fd4e2, 0.25); camera.add(rim); rim.position.set(-0.8, -0.2, -0.6);
+  scene.add(camera);
+
+  // RAS (mm) -> three: x = R, y = S, z = -A ... gespiegelt so, dass "vorne" zur Kamera bei z+ zeigt
+  const bmin = meta.bmin, span = meta.span;
+  const bc = meta.brain_center || [bmin[0] + span[0] / 2, bmin[1] + span[1] / 2, bmin[2] + span[2] / 2];
+  const center = new THREE.Vector3(bc[0], bc[2], -bc[1]); // Drehpunkt = Mitte des Gehirns
+  const plane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
+  const meshes = {};
+  for (const m of meta.meshes) {
+    const buf = bufs[m.file || 'brain'];
+    const q = new Uint16Array(buf, m.pos[0], m.pos[1] * 3);
+    const p = new Float32Array(m.pos[1] * 3);
+    for (let i = 0; i < m.pos[1]; i++) {
+      const x = bmin[0] + q[i * 3] / 65535 * span[0];
+      const y = bmin[1] + q[i * 3 + 1] / 65535 * span[1];
+      const z = bmin[2] + q[i * 3 + 2] / 65535 * span[2];
+      p[i * 3] = x - center.x; p[i * 3 + 1] = z - center.y; p[i * 3 + 2] = -y - center.z;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, m.idx[0], m.idx[1]), 1));
+    g.computeVertexNormals();
+    const inner = m.group !== 'cortex' && m.group !== 'cerebellum' && m.group !== 'brainstem';
+    const mat = new THREE.MeshStandardMaterial({
+      color: COLORS[m.key] || 0xcccccc, roughness: inner ? 0.45 : 0.62, metalness: 0,
+      side: THREE.DoubleSide, clippingPlanes: [], clipShadows: true,
+      transparent: false, opacity: 1, depthWrite: true
+    });
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.visible = !!DEFAULT_ON[m.key];
+    scene.add(mesh);
+    meshes[m.key] = { mesh, info: m };
+  }
+
+  // Ebenenliste
+  const layers = document.getElementById('layers');
+  for (const m of meta.meshes) {
+    const id = 'l-' + m.key;
+    const lab = document.createElement('label');
+    lab.className = 'layer';
+    lab.innerHTML = `<input type="checkbox" id="${id}" ${DEFAULT_ON[m.key] ? 'checked' : ''}><span class="sw" style="background:#${(COLORS[m.key] || 0xcccccc).toString(16).padStart(6, '0')}"></span><span>${m.name}</span><span class="vol">${m.volume_ml.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' ml'}</span>`;
+    lab.querySelector('input').addEventListener('change', e => { meshes[m.key].mesh.visible = e.target.checked; draw(); });
+    layers.appendChild(lab);
+  }
+
+  // Messwerte
+  const fmt = (v, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const ext = meta.extent_mm;
+  document.getElementById('dims').textContent = `${fmt(ext[1])} × ${fmt(ext[0])} × ${fmt(ext[2])} mm (Länge × Breite × Höhe)`;
+  const vol = k => meshes[k] ? meshes[k].info.volume_ml : 0;
+  const facts = [
+    ['Länge (hinten–vorne)', fmt(ext[1]) + ' mm'],
+    ['Breite (links–rechts)', fmt(ext[0]) + ' mm'],
+    ['Höhe (unten–oben)', fmt(ext[2]) + ' mm'],
+    ['Hirnvolumen gesamt', fmt(meta.total_ml) + ' ml'],
+    ['Großhirn links / rechts', fmt(vol('lh')) + ' / ' + fmt(vol('rh')) + ' ml'],
+    ['Kleinhirn', fmt(vol('cb')) + ' ml'],
+    ['Ventrikel', fmt(vol('vent'), 1) + ' ml'],
+    ['Hippocampus (beide)', fmt(vol('hip'), 1) + ' ml']
+  ];
+  document.getElementById('facts').innerHTML = facts.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
+
+  // Kamera
+  controls = new THREE.OrbitControls(camera, canvas);
+  controls.enableDamping = true; controls.dampingFactor = 0.08; controls.rotateSpeed = 0.7;
+  controls.minDistance = 120; controls.maxDistance = 1400;
+  controls.zoomSpeed = 0.5; // Pinch auf Touchgeräten
+  // Mausrad und Trackpad: sanft und proportional zur Scrollstärke statt fester Sprünge pro Ereignis
+  canvas.parentElement.addEventListener('wheel', e => {
+    if (e.target !== canvas) return;
+    e.preventDefault(); e.stopPropagation();
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    const off = camera.position.clone().sub(controls.target);
+    const d = THREE.MathUtils.clamp(off.length() * Math.exp(dy * 0.0012), controls.minDistance, controls.maxDistance);
+    camera.position.copy(controls.target).add(off.setLength(d));
+    draw();
+  }, { capture: true, passive: false });
+  controls.addEventListener('change', draw);
+  const R = Math.max(...span) * 2.1;
+  const VIEWS = {
+    left: [-1, 0, 0], right: [1, 0, 0], top: [0, 1, 0.0001], bottom: [0, -1, 0.0001], front: [0, 0, -1], back: [0, 0, 1]
+  };
+  function setView(v) {
+    const d = VIEWS[v];
+    camera.position.set(d[0] * R, d[1] * R, d[2] * R);
+    camera.up.set(0, (v === 'top' || v === 'bottom') ? 0 : 1, (v === 'top') ? -1 : (v === 'bottom' ? 1 : 0));
+    controls.target.set(0, 0, 0); controls.update(); draw();
+    document.querySelectorAll('#views button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
+  }
+  document.getElementById('views').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setView(b.dataset.v); });
+  camera.position.set(-0.55 * R, 0.12 * R, -0.8 * R); controls.update();
+
+  const spinBtn = document.getElementById('spin');
+  spinBtn.addEventListener('click', () => {
+    controls.autoRotate = !controls.autoRotate; controls.autoRotateSpeed = 1.2;
+    spinBtn.setAttribute('aria-pressed', controls.autoRotate);
+    loop();
+  });
+
+  // Schnittebene
+  const cut = document.getElementById('cut'), cutOut = document.getElementById('cutOut');
+  let axis = 'none';
+  const AX = { sag: [0, 0], cor: [1, 2], ax: [2, 1] }; // RAS-Index, three-Achse
+  function applyCut() {
+    const on = axis !== 'none';
+    cut.disabled = !on;
+    for (const k in meshes) meshes[k].mesh.material.clippingPlanes = on ? [plane] : [];
+    if (!on) { cutOut.textContent = '–'; draw(); return; }
+    const t = cut.value / 1000;
+    const ri = AX[axis][0];
+    const ras = bmin[ri] + t * span[ri];
+    if (axis === 'sag') { plane.normal.set(-1, 0, 0); plane.constant = ras - center.x; }
+    if (axis === 'cor') { plane.normal.set(0, 0, 1); plane.constant = ras + center.z; }
+    if (axis === 'ax') { plane.normal.set(0, -1, 0); plane.constant = ras - center.y; }
+    cutOut.textContent = fmt(t * span[ri]) + ' mm';
+    draw();
+  }
+  document.getElementById('axes').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    axis = b.dataset.a;
+    document.querySelectorAll('#axes button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    if (axis !== 'none') {
+      // innere Strukturen beim Schnitt automatisch zeigen
+      for (const k of ['vent', 'thal', 'caud', 'put', 'pall', 'hip', 'amy', 'lwm', 'rwm']) {
+        if (meshes[k] && !['lwm', 'rwm'].includes(k)) { meshes[k].mesh.visible = true; const i = document.getElementById('l-' + k); if (i) i.checked = true; }
+      }
+    }
+    applyCut();
+  });
+  cut.addEventListener('input', applyCut);
+
+  // Maßstab
+  function updateScale() {
+    const h = canvas.clientHeight;
+    const dist = camera.position.distanceTo(controls.target);
+    const pxPerMm = h / (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    let mm = 10;
+    for (const s of [5, 10, 20, 50, 100]) { if (s * pxPerMm >= 40) { mm = s; break; } mm = s; }
+    scaleBar.style.width = Math.round(mm * pxPerMm) + 'px';
+    scaleTxt.textContent = mm + ' mm';
+  }
+
+  function resize() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); draw();
+  }
+  function draw() {
+    if (queued) return; queued = true;
+    requestAnimationFrame(() => { queued = false; controls.update(); renderer.render(scene, camera); updateScale(); if (controls.autoRotate) draw(); });
+  }
+  function loop() { draw(); }
+  new ResizeObserver(resize).observe(canvas);
+  resize();
+  status.hidden = true;
+  document.getElementById('dims').dataset.ok = '1';
+  }
+})();
+</script>
